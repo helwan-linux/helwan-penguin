@@ -8,7 +8,8 @@ import (
 )
 
 const (
-	TotalLevels       = 45
+	TotalLevels       = levels.TotalLevels
+	StagesPerWorld    = levels.StagesPerWorld
 	GhostHitPoints    = 3
 	ProjectileCost    = 20
 	GhostKillCost     = 60
@@ -23,9 +24,17 @@ type World struct {
 	Enemies      []Enemy
 	Hazards      []Hazard
 	Projectiles  []Projectile
+	EnemyShots   []Projectile
+	Powerups     []Powerup
+	Checkpoint   Checkpoint
+	Events       []Event
 	EndX         float64
 	Frame        float64
 	GasFrames    int
+
+	// PlayerFacing is set by the game loop (-1 left, 1 right) so shy ghosts
+	// know whether they are being watched.
+	PlayerFacing float64
 }
 
 type EnemyKind int
@@ -59,13 +68,33 @@ type Enemy struct {
 	Stone      bool
 	Visibility float64
 	HitFlash   int
+
+	// World 10-12 ghost families and boss state.
+	GhostKind GhostKind
+	MaxHealth int
+	Alpha     float64
+	Frozen    bool
+	Timer     float64
+	Cooldown  int
+	FireRate  int
+	Invuln    int
+
+	Mode      int
+	ModeTimer int
+	GroundY   float64
+	DiveX     float64
+	ArenaMin  float64
+	ArenaMax  float64
 }
 
 type Projectile struct {
 	X, Y, Width, Height float64
-	VX                  float64
+	VX, VY              float64
 	Active              bool
 	Water               bool
+	Hostile             bool
+	Kind                ProjectileKind
+	Life                int
 }
 
 func (e *Enemy) Update() {
@@ -104,6 +133,9 @@ func (e *Enemy) Update() {
 		if e.HitFlash > 0 {
 			e.HitFlash--
 		}
+
+		// Gentle floating motion.
+		e.Y = e.BaseY - 3 - math.Sin(e.Phase*3)*3
 
 		return
 	}
@@ -200,12 +232,17 @@ func NewLevel(level int) World {
 		))
 	}
 
+	checkpoint := -1
+	if len(platforms) >= 6 {
+		checkpoint = len(platforms) / 2
+	}
+
 	for i := range platforms {
 		p := &platforms[i]
 		p.BaseX = p.X
 		p.BaseY = p.Y
 
-		if i == 0 || i == len(platforms)-1 {
+		if i == 0 || i == len(platforms)-1 || i == checkpoint {
 			continue
 		}
 
@@ -275,6 +312,47 @@ func NewLevel(level int) World {
 				p.MoveRange = 10 + float64(stage*3)
 				p.Speed = 0.45 + float64(stage)*0.05
 			}
+
+		case 10:
+			// Haunted Mansion: floorboards that give way, sliding shelves.
+			if (i+stage)%4 == 1 {
+				p.Kind = PlatformMoving
+				p.MoveRange = 10 + float64(stage*2)
+				p.Speed = 0.4 + float64(stage)*0.05
+			} else if stage >= 2 && (i+stage)%4 == 3 {
+				p.Kind = PlatformCrumbling
+			}
+
+		case 11:
+			// Drowned Abyss: bubbles drifting up and down, slow currents.
+			if i%2 == 1 {
+				p.Kind = PlatformMoving
+				p.MoveRange = 10 + float64(stage*2)
+				p.Speed = 0.4 + float64(stage)*0.05
+				p.MoveVertical = true
+			} else if stage >= 2 && i%4 == 2 {
+				p.Kind = PlatformConveyor
+				p.ConveyorSpeed = 0.4 + float64(stage)*0.08
+			}
+
+		case 12:
+			// Helwan Core: a little of everything.
+			switch (i + stage) % 5 {
+			case 0:
+				p.Kind = PlatformMoving
+				p.MoveRange = 12 + float64(stage*2)
+				p.Speed = 0.5 + float64(stage)*0.06
+			case 1:
+				p.Kind = PlatformConveyor
+				p.ConveyorSpeed = 0.5 + float64(stage)*0.1
+			case 3:
+				p.Kind = PlatformCrumbling
+			case 4:
+				p.Kind = PlatformMoving
+				p.MoveRange = 12 + float64(stage*2)
+				p.Speed = 0.45 + float64(stage)*0.05
+				p.MoveVertical = true
+			}
 		}
 	}
 
@@ -288,9 +366,20 @@ func NewLevel(level int) World {
 
 	w.EndX = last.X + last.W - 48
 
+	if checkpoint > 0 {
+		cp := platforms[checkpoint]
+		w.Checkpoint = Checkpoint{
+			X:        cp.X + cp.W*0.5,
+			Y:        cp.Y,
+			Enabled:  true,
+			Platform: checkpoint,
+		}
+	}
+
 	w.makeCollectibles(stage)
 	w.makeEnemies(stage)
 	w.makeHazards(stage)
+	w.makePowerups(stage)
 
 	return w
 }
@@ -298,8 +387,8 @@ func NewLevel(level int) World {
 func (w *World) makeCollectibles(stage int) {
 	w.Collectibles = make([]Collectible, 0, len(w.Platforms))
 
-	// Worlds 8 and 9 have no collectibles. Ammunition is limited.
-	if w.Number >= 8 {
+	// Worlds 8 and 9 have no collectibles.
+	if w.Number == 8 || w.Number == 9 {
 		return
 	}
 
@@ -329,9 +418,18 @@ func (w *World) makeEnemies(stage int) {
 		return
 	}
 
+	// Worlds 10-12 use the new ghost families.
+	if w.Number >= 10 {
+		w.makeSpiritEnemies(stage)
+		return
+	}
+
 	// Worlds 8 and 9 use ghosts with three hit points.
-	if w.Number >= 8 {
+	if w.Number == 8 || w.Number == 9 {
 		for i, p := range w.Platforms[1 : len(w.Platforms)-1] {
+			if i+1 == w.Checkpoint.Platform {
+				continue
+			}
 			if i%2 == 1 && stage < 2 {
 				continue
 			}
@@ -355,6 +453,8 @@ func (w *World) makeEnemies(stage int) {
 				Boss:       boss,
 				Kind:       EnemyGhost,
 				Health:     health,
+				MaxHealth:  health,
+				Alpha:      1,
 				Ghost:      true,
 				StartX:     p.X + p.W*0.5,
 				Patrol:     p.W * 0.3,
@@ -377,6 +477,8 @@ func (w *World) makeEnemies(stage int) {
 				Boss:       true,
 				Kind:       EnemyGhost,
 				Health:     GhostHitPoints,
+				MaxHealth:  GhostHitPoints,
+				Alpha:      1,
 				Ghost:      true,
 				StartX:     p.X + p.W*0.58,
 				Patrol:     65,
@@ -392,6 +494,9 @@ func (w *World) makeEnemies(stage int) {
 	}
 
 	for i, p := range w.Platforms[1 : len(w.Platforms)-1] {
+		if i+1 == w.Checkpoint.Platform {
+			continue
+		}
 		if i%2 == 1 && stage < 2 {
 			continue
 		}
@@ -459,6 +564,8 @@ func (w *World) makeEnemies(stage int) {
 			Active:    true,
 			Kind:      kind,
 			Health:    health,
+			MaxHealth: health,
+			Alpha:     1,
 			StartX:    p.X + p.W*0.5,
 			Patrol:    p.W * 0.25,
 			Speed:     speed,
@@ -482,6 +589,8 @@ func (w *World) makeEnemies(stage int) {
 			Kind:        EnemyBoss,
 			BossVariant: w.Number,
 			Health:      health,
+			MaxHealth:   health,
+			Alpha:       1,
 			StartX:      p.X + p.W*0.58,
 			Patrol:      65,
 			Speed:       0.7 + float64(w.Number)*0.12,
@@ -582,6 +691,9 @@ func (w *World) makeHazards(stage int) {
 
 	if w.Number >= 3 {
 		for i, p := range w.Platforms[1 : len(w.Platforms)-1] {
+			if i+1 == w.Checkpoint.Platform {
+				continue
+			}
 			if (i+stage)%3 != 0 || p.W <= 100 {
 				continue
 			}
@@ -621,6 +733,9 @@ func (w *World) makeHazards(stage int) {
 
 	if w.Number >= 3 {
 		for i, p := range w.Platforms[1 : len(w.Platforms)-1] {
+			if i+1 == w.Checkpoint.Platform {
+				continue
+			}
 			if (i+stage+w.Level)%2 != 0 {
 				continue
 			}
@@ -694,14 +809,16 @@ func (w *World) makeHazards(stage int) {
 }
 
 // FireProjectile launches one shot in the direction the player is facing.
-// The caller must deduct ProjectileCost from the player's score first.
+// Every world has a weapon: snowballs early on, then fire, water and more.
 func (w *World) FireProjectile(x, y, direction float64) bool {
-	if w.Number != 8 && w.Number != 9 {
-		return false
-	}
-
 	if direction == 0 {
 		direction = 1
+	}
+
+	kind := weaponKind(w.Number)
+	speed := 8.0
+	if kind == ProjectileSnow {
+		speed = 7
 	}
 
 	w.Projectiles = append(w.Projectiles, Projectile{
@@ -709,12 +826,24 @@ func (w *World) FireProjectile(x, y, direction float64) bool {
 		Y:      y,
 		Width:  18,
 		Height: 10,
-		VX:     direction * 8,
+		VX:     direction * speed,
 		Active: true,
-		Water:  w.Number == 9,
+		Water:  kind == ProjectileWater,
+		Kind:   kind,
+		Life:   120,
 	})
 
+	w.emit(EventShotFired, x, y, int(kind))
+
 	return true
+}
+
+// WeaponCooldown returns the number of frames between two shots.
+func (w World) WeaponCooldown() int {
+	if w.Number >= 8 {
+		return 14
+	}
+	return 24
 }
 
 // Update advances hazards, enemies, projectiles and moving platforms.
@@ -751,11 +880,18 @@ func (w *World) Update(playerState *player.Player) {
 		}
 	}
 
+	px, pbottom := w.EndX, 438.0
+	if playerState != nil {
+		px = playerState.X + playerState.Width/2
+		pbottom = playerState.Y + playerState.Height
+	}
+
 	for i := range w.Enemies {
-		w.Enemies[i].Update()
+		w.Enemies[i].think(w, px, pbottom)
 	}
 
 	w.updateProjectiles()
+	w.updateEnemyShots()
 
 	for i := range w.Platforms {
 		p := &w.Platforms[i]
@@ -800,8 +936,9 @@ func (w *World) updateProjectiles() {
 		}
 
 		p.X += p.VX
+		p.Life--
 
-		if p.X < 0 || p.X > w.EndX+120 {
+		if p.X < 0 || p.X > w.EndX+120 || p.Life <= 0 {
 			p.Active = false
 			continue
 		}
@@ -820,27 +957,9 @@ func (w *World) updateProjectiles() {
 				continue
 			}
 
-			// Both fire and water need three hits to defeat a ghost.
-			if e.Ghost {
-				e.Health--
-				e.HitFlash = 8
-
-				if e.Health <= 0 {
-					if w.Number == 9 {
-						// A defeated volcanic ghost becomes a deadly stone.
-						e.Stone = true
-						e.Ghost = false
-						e.Kind = EnemyArmored
-						e.Width = 28
-						e.Height = 22
-						e.Y = e.BaseY + e.Height - 22
-						e.Speed = 0
-						e.Patrol = 0
-						e.Invisible = false
-					} else {
-						e.Active = false
-					}
-				}
+			// Bosses shrug off hits for a moment after taking one.
+			if e.Invuln == 0 {
+				w.damageEnemy(e, 1)
 			}
 
 			p.Active = false
@@ -903,6 +1022,25 @@ func (w *World) ResolvePlayer(p *player.Player) {
 				p.X += p.VX * 0.25
 			}
 		}
+	}
+
+	for i := range w.Powerups {
+		pu := &w.Powerups[i]
+
+		if !pu.Taken &&
+			p.X < pu.X+16 &&
+			p.X+p.Width > pu.X-16 &&
+			p.Y < pu.Y+16 &&
+			p.Y+p.Height > pu.Y-16 {
+			pu.Taken = true
+			w.emit(EventPowerup, pu.X, pu.Y, int(pu.Kind))
+		}
+	}
+
+	if w.Checkpoint.Enabled && !w.Checkpoint.Active &&
+		p.X+p.Width/2 >= w.Checkpoint.X {
+		w.Checkpoint.Active = true
+		w.emit(EventCheckpoint, w.Checkpoint.X, w.Checkpoint.Y, 0)
 	}
 
 	for i := range w.Collectibles {
@@ -994,11 +1132,52 @@ func (w *World) ApplyHazardEffects(p *player.Player) {
 			}
 
 		case HazardWind:
-			if w.Number != 9 {
+			switch w.Number {
+			case 9:
+				// Gas is handled in Update.
+			case 11:
+				// Bubble jet: lifts the penguin up.
+				if p.VY > -3.2 {
+					p.VY -= 0.85
+				}
+			default:
 				p.X += 0.8
 			}
 		}
 	}
+}
+
+// RespawnPoint returns where the penguin restarts after losing an attempt:
+// the last checkpoint if it was reached, otherwise the level start.
+func (w World) RespawnPoint() (x, y float64, atCheckpoint bool) {
+	if w.Checkpoint.Enabled && w.Checkpoint.Active {
+		return w.Checkpoint.X - 15, w.Checkpoint.Y - 38, true
+	}
+	first := w.Platforms[0]
+	return 55, first.Y - 38, false
+}
+
+// PrepareRespawn restores crumbled platforms and clears flying shots, so
+// that the penguin can safely continue from a checkpoint.
+func (w *World) PrepareRespawn() {
+	for i := range w.Platforms {
+		p := &w.Platforms[i]
+		if p.Kind == PlatformCrumbling {
+			p.Broken = false
+			p.CrumbleTimer = 0
+		}
+	}
+	w.Projectiles = nil
+	w.EnemyShots = nil
+	w.GasFrames = 0
+}
+
+func isTimedHazard(kind HazardKind) bool {
+	switch kind {
+	case HazardLaser, HazardEnergy, HazardSpirit, HazardGlitch:
+		return true
+	}
+	return false
 }
 
 func FirstLevel() World {

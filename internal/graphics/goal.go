@@ -24,6 +24,8 @@ func DrawGoal(screen *ebiten.Image, w world.World, cameraX float64, finalLevel i
 		top = last.Y - 72
 	}
 
+	drawGoalGlow(screen, x+width/2, top+30)
+
 	gold := color.RGBA{R: 255, G: 190, B: 35, A: 255}
 	light := color.RGBA{R: 255, G: 225, B: 95, A: 255}
 

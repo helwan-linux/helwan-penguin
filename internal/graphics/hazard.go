@@ -9,9 +9,18 @@ import (
 	"github.com/helwan-linux/helwan-penguin/internal/world"
 )
 
-func DrawHazard(screen *ebiten.Image, h world.Hazard, cameraX float64) {
+func DrawHazard(screen *ebiten.Image, h world.Hazard, cameraX, frame float64) {
 	x := h.X - cameraX
 	if x < -h.W-20 || x > 980 || h.W <= 0 || h.H <= 0 {
+		return
+	}
+
+	// Timed hazards (lasers, energy, spirit flames, glitches) show a clear
+	// "off" state and flicker shortly before they switch on.
+	timed := h.Period > 0 && h.ActiveFor > 0 && h.Kind != world.HazardFallingRock
+	if timed && !h.ActiveAt(frame) {
+		warn := h.FramesUntilActive(frame)
+		drawInactiveHazard(screen, h, x, warn)
 		return
 	}
 
@@ -32,9 +41,56 @@ func DrawHazard(screen *ebiten.Image, h world.Hazard, cameraX float64) {
 		drawFallingRock(screen, x, h.Y, h.W, h.H)
 	case world.HazardWind:
 		drawWind(screen, x, h.Y, h.W, h.H)
+	case world.HazardSpirit:
+		drawSpirit(screen, x, h.Y, h.W, h.H)
+	case world.HazardUrchin:
+		drawUrchin(screen, x, h.Y, h.W, h.H)
+	case world.HazardGlitch:
+		drawGlitch(screen, x, h.Y, h.W, h.H)
 	default:
 		drawRock(screen, x, h.Y, h.W, h.H)
 	}
+}
+
+// drawInactiveHazard draws a harmless timed hazard. warn is the number of
+// frames until it becomes dangerous; the last few frames flicker.
+func drawInactiveHazard(s *ebiten.Image, h world.Hazard, x, warn float64) {
+	var c color.RGBA
+	switch h.Kind {
+	case world.HazardLaser:
+		c = color.RGBA{255, 25, 65, 255}
+	case world.HazardEnergy:
+		c = color.RGBA{45, 210, 255, 255}
+	case world.HazardSpirit:
+		c = color.RGBA{150, 110, 255, 255}
+	case world.HazardGlitch:
+		c = color.RGBA{60, 255, 170, 255}
+	default:
+		c = color.RGBA{200, 200, 220, 255}
+	}
+
+	if h.Kind == world.HazardWind {
+		// Gas vents: small dim vents until they burst.
+		if warn < 30 && int(animFrame)%6 < 3 {
+			drawWind(s, x, h.Y, h.W, h.H)
+		}
+		rect(s, x, h.Y+h.H-3, h.W, 3, withAlpha(color.RGBA{150, 160, 150, 255}, 0.7))
+		return
+	}
+
+	// Emitters at both ends, always visible.
+	midY := h.Y + h.H*0.5
+	circle(s, x, midY, h.H*0.42, withAlpha(c, 0.55))
+	circle(s, x+h.W, midY, h.H*0.42, withAlpha(c, 0.55))
+	circle(s, x, midY, h.H*0.17, color.RGBA{230, 230, 235, 255})
+	circle(s, x+h.W, midY, h.H*0.17, color.RGBA{230, 230, 235, 255})
+
+	// Faint guide line; a stronger flicker right before it switches on.
+	a := 0.12
+	if warn < 26 {
+		a = 0.25 + 0.4*float64(int(animFrame)%4)/3
+	}
+	rect(s, x, midY-1, h.W, 2, withAlpha(c, a))
 }
 
 func hazardRect(s *ebiten.Image, x, y, w, h float64, c color.Color) {
@@ -200,4 +256,69 @@ func drawRock(s *ebiten.Image, x, y, w, h float64) {
 	hazardRect(s, x, y, w, h, dark)
 	hazardCircle(s, x+w*0.25, y+h*0.25, math.Min(w, h)*0.20, light)
 	hazardCircle(s, x+w*0.70, y+h*0.65, math.Min(w, h)*0.18, rock)
+}
+
+func drawSpirit(s *ebiten.Image, x, y, w, h float64) {
+	blue := color.RGBA{90, 80, 230, 255}
+	cyan := color.RGBA{150, 235, 255, 255}
+	white := color.RGBA{240, 250, 255, 255}
+
+	count := int(math.Max(2, math.Floor(w/12)))
+	step := w / float64(count)
+	baseY := y + h
+
+	glow(s, x+w/2, y+h*0.4, w*0.75+14, blue, 0.55)
+	for i := 0; i < count; i++ {
+		cx := x + (float64(i)+0.5)*step
+		flick := 0.65 + 0.35*math.Sin(animFrame*0.28+float64(i)*1.9)
+		fh := (h + 18) * flick
+		triangleUp(s, cx, baseY-fh, step*1.2, fh, blue)
+		triangleUp(s, cx, baseY-fh*0.72, step*0.8, fh*0.72, cyan)
+		triangleUp(s, cx, baseY-fh*0.4, step*0.4, fh*0.4, white)
+	}
+}
+
+func drawUrchin(s *ebiten.Image, x, y, w, h float64) {
+	dark := color.RGBA{60, 25, 95, 255}
+	pink := color.RGBA{255, 110, 190, 255}
+	mid := color.RGBA{125, 55, 170, 255}
+
+	count := int(math.Max(1, math.Floor(w/16)))
+	step := w / float64(count)
+	baseY := y + h
+	for i := 0; i < count; i++ {
+		cx := x + (float64(i)+0.5)*step
+		r := math.Max(4, math.Min(step*0.5, h*0.62))
+		circle(s, cx, baseY-r, r, dark)
+		circle(s, cx, baseY-r, r*0.6, mid)
+		for k := 0; k < 7; k++ {
+			a := math.Pi + float64(k)*math.Pi/6
+			sx, sy := cx+math.Cos(a)*(r+4), baseY-r+math.Sin(a)*(r+4)
+			circle(s, sx, sy, 1.7, pink)
+			rect(s, cx+math.Cos(a)*r*0.8-0.7, baseY-r+math.Sin(a)*r*0.8-0.7, 1.4, 1.4, pink)
+		}
+	}
+}
+
+func drawGlitch(s *ebiten.Image, x, y, w, h float64) {
+	cyan := color.RGBA{60, 255, 200, 255}
+	magenta := color.RGBA{255, 60, 200, 255}
+	white := color.RGBA{235, 255, 250, 255}
+
+	seed := int(animFrame/3) + int(x)
+	count := int(math.Max(3, math.Floor(w/10)))
+	step := w / float64(count)
+	glow(s, x+w/2, y+h/2, w*0.6+10, cyan, 0.45)
+	for i := 0; i < count; i++ {
+		jitter := float64((seed*(i+3))%5) - 2
+		bh := h * (0.5 + 0.5*float64((seed+i*7)%4)/3)
+		c := cyan
+		if (seed+i)%5 == 0 {
+			c = magenta
+		}
+		rect(s, x+float64(i)*step+jitter, y+h-bh, step-1.5, bh, c)
+		if (seed+i)%3 == 0 {
+			rect(s, x+float64(i)*step, y+h-bh, step-1.5, 2, white)
+		}
+	}
 }

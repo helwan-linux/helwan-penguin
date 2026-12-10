@@ -74,12 +74,24 @@ func (b *WorldBackground) Draw(screen *ebiten.Image, cameraX float64, worldNumbe
 			color.RGBA{R: 35, G: 48, B: 72, A: 255},
 			color.RGBA{R: 115, G: 130, B: 145, A: 255})
 		drawIndustrial(screen, cameraX)
+	case 8:
+		drawShadowRealm(screen, cameraX, b.Frame)
+	case 9:
+		drawVolcanicFury(screen, cameraX, b.Frame)
+	case 10:
+		drawMansion(screen, cameraX, b.Frame)
+	case 11:
+		drawAbyss(screen, cameraX, b.Frame)
+	case 12:
+		drawCore(screen, cameraX, b.Frame)
 	default:
 		drawGradientColors(screen,
 			color.RGBA{R: 5, G: 8, B: 35, A: 255},
 			color.RGBA{R: 45, G: 35, B: 100, A: 255})
 		drawSpace(screen, cameraX)
 	}
+
+	drawAmbient(screen, b.Frame, cameraX, worldNumber)
 }
 
 func NewSnowBackground() *SnowBackground {
@@ -179,20 +191,31 @@ func drawGradient(screen *ebiten.Image) {
 		color.RGBA{R: 105, G: 180, B: 215, A: 255})
 }
 
+var gradientCache = map[[2]color.RGBA]*ebiten.Image{}
+
+// drawGradientColors fills the screen with a vertical gradient. The gradient
+// is rendered once into a 1-pixel-wide image and stretched, which is far
+// cheaper than drawing one rectangle per scanline every frame.
 func drawGradientColors(screen *ebiten.Image, top, bottom color.RGBA) {
-	for y := 0; y < backgroundHeight; y++ {
-		t := float64(y) / float64(backgroundHeight-1)
-
-		c := color.RGBA{
-			R: uint8(float64(top.R)*(1-t) + float64(bottom.R)*t),
-			G: uint8(float64(top.G)*(1-t) + float64(bottom.G)*t),
-			B: uint8(float64(top.B)*(1-t) + float64(bottom.B)*t),
-			A: 255,
+	key := [2]color.RGBA{top, bottom}
+	img, ok := gradientCache[key]
+	if !ok {
+		img = ebiten.NewImage(1, backgroundHeight)
+		for y := 0; y < backgroundHeight; y++ {
+			t := float64(y) / float64(backgroundHeight-1)
+			img.Set(0, y, color.RGBA{
+				R: uint8(float64(top.R)*(1-t) + float64(bottom.R)*t),
+				G: uint8(float64(top.G)*(1-t) + float64(bottom.G)*t),
+				B: uint8(float64(top.B)*(1-t) + float64(bottom.B)*t),
+				A: 255,
+			})
 		}
-
-		vector.DrawFilledRect(screen, 0, float32(y),
-			backgroundWidth, 1, c, false)
+		gradientCache[key] = img
 	}
+
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(backgroundWidth, 1)
+	screen.DrawImage(img, op)
 }
 
 func drawMountainRange(
@@ -227,7 +250,7 @@ func drawMountainRange(
 			vertices[i].ColorA = float32(mountainColor.A) / 255
 		}
 
-		screen.DrawTriangles(vertices, indices, ebiten.NewImage(3, 3),
+		screen.DrawTriangles(vertices, indices, whitePixel(),
 			&ebiten.DrawTrianglesOptions{})
 
 		var cap vector.Path
@@ -245,7 +268,7 @@ func drawMountainRange(
 			capVertices[i].ColorA = float32(snowColor.A) / 255
 		}
 
-		screen.DrawTriangles(capVertices, capIndices, ebiten.NewImage(3, 3),
+		screen.DrawTriangles(capVertices, capIndices, whitePixel(),
 			&ebiten.DrawTrianglesOptions{})
 	}
 }
@@ -292,7 +315,7 @@ func drawVolcano(screen *ebiten.Image, cameraX float64) {
 			vertices[j].ColorB = 0.16
 			vertices[j].ColorA = 1
 		}
-		screen.DrawTriangles(vertices, indices, ebiten.NewImage(3, 3),
+		screen.DrawTriangles(vertices, indices, whitePixel(),
 			&ebiten.DrawTrianglesOptions{})
 
 		vector.DrawFilledCircle(screen, x+20, float32(270+(i%3)*25), 15,

@@ -1,5 +1,14 @@
 package levels
 
+const (
+	// WorldCount is the number of worlds in the game.
+	WorldCount = 12
+	// StagesPerWorld is the number of levels in each world; the last one is a boss.
+	StagesPerWorld = 5
+	// TotalLevels is the total number of levels in the game.
+	TotalLevels = WorldCount * StagesPerWorld
+)
+
 type LevelInfo struct {
 	Number      int
 	World       int
@@ -27,12 +36,15 @@ func All() []LevelInfo {
 		{"Crystal Dimension", "The final crystal world"},
 		{"Shadow Realm", "Invisible ghosts and dark magic"},
 		{"Volcanic Fury", "Lava, falling rocks and volcanic eruptions"},
+		{"Haunted Mansion", "Shy ghosts, blinking phantoms and spirit shooters"},
+		{"Drowned Abyss", "Floaty deep-sea gravity, glowing currents and sea spirits"},
+		{"Helwan Core", "The final fortress: every ghost, every trap, one last boss"},
 	}
 
-	result := make([]LevelInfo, 0, 45)
+	result := make([]LevelInfo, 0, TotalLevels)
 
-	for world := 1; world <= 9; world++ {
-		for stage := 1; stage <= 5; stage++ {
+	for world := 1; world <= WorldCount; world++ {
+		for stage := 1; stage <= StagesPerWorld; stage++ {
 			result = append(result, LevelInfo{
 				Number:      (world-1)*5 + stage,
 				World:       world,
@@ -49,14 +61,14 @@ func Route(worldNumber, stage int) []PlatformSpec {
 	if worldNumber < 1 {
 		worldNumber = 1
 	}
-	if worldNumber > 9 {
-		worldNumber = 9
+	if worldNumber > WorldCount {
+		worldNumber = WorldCount
 	}
 	if stage < 1 {
 		stage = 1
 	}
-	if stage > 5 {
-		stage = 5
+	if stage > StagesPerWorld {
+		stage = StagesPerWorld
 	}
 
 	var layouts [][]PlatformSpec
@@ -80,6 +92,10 @@ func Route(worldNumber, stage int) []PlatformSpec {
 		layouts = world08Layouts()
 	case 9:
 		layouts = world09Layouts()
+	default:
+		// Worlds 10-12 are generated from fixed seeds, so every player gets
+		// the same levels, and the layouts are verified by the test-suite.
+		return generateRoute(worldNumber, stage)
 	}
 
 	return append([]PlatformSpec(nil), layouts[stage-1]...)

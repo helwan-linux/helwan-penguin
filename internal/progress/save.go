@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 )
 
-const MaxLevel = 45
+// MaxLevel is the number of levels in the game.
+const MaxLevel = 60
 
 func SavePath() (string, error) {
 	base, err := os.UserConfigDir()
