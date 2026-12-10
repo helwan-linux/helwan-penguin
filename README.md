@@ -4,13 +4,26 @@ An original 2D platform game built with Go and Ebitengine, targeting Linux and W
 
 **Helwan Penguin is currently under active development.** The game is playable, but some features are still being developed and tested. Feedback, bug reports, and suggestions are welcome and can help improve the game.
 
-## Project Status
+## What's in the game
 
-- **30 planned levels** across six worlds, with five levels per world.
-- **Current playable milestone:** Five playable layouts in World 1, Snowy Beginnings.
-- Local save support is implemented as a reusable package; integration with gameplay is planned for a later milestone.
-- English-first, designed to work offline at runtime.
-- The game is under development, so some mechanics, levels, and features may change as development progresses.
+- **60 levels in 12 worlds** (5 levels per world, the 5th is a boss fight).
+  Worlds 10-12 are new: *Haunted Mansion*, *Drowned Abyss* and *Helwan Core*.
+- **Ghost families**: classic blinking ghosts (worlds 8-9), plus the new
+  *shy* ghosts (freeze while you look at them, chase you when you look away),
+  *blinking* ghosts (vanish and return somewhere else, with a glowing warning),
+  *shooter* ghosts (fire spirit orbs) and three giant **bosses with attack
+  phases** (hover and shoot, telegraph, dive, stun, enrage).
+- **A weapon in every world**: snowball, fireball, water, spirit bolt, bubble
+  shot and plasma (`F` or `X`).
+- **Power-ups**: Shield, Double Jump, Speed Boost and Extra Attempt.
+- **Checkpoints** in the middle of every level, stomp **combos**, coyote time
+  and jump buffering for a tighter feel.
+- **Level select** on the title screen, an in-game world intro, tutorials,
+  boss health bar, level progress bar.
+- **Atmosphere**: a new background, platform style and ambient particles for
+  every world, a spotlight darkness in the haunted worlds, particles, screen
+  shake, and **chiptune music for every world** (all synthesised by
+  `tools/genaudio.py`, no third-party audio).
 
 ## Requirements
 
@@ -39,16 +52,27 @@ go build -o helwan-penguin.exe ./cmd/helwan-penguin
 ## Controls
 
 - Move: Left/Right arrows or A/D.
-- Jump: Space, Up, or W.
-- Complete a level: Reach the green flag.
-- Continue or restart after a result: Enter.
-- Quit: Escape.
+- Jump: Space, Up, or W (press again in the air with Double Jump boots).
+- Fire: F or X.
+- Pause: P or Escape. Music on/off: M. Help: H. About: O.
+- Menu: Left/Right choose a level, 1/2/3 difficulty, N new game, Enter play.
+- Complete a level: reach the trophy (defeat the boss first on every 5th level).
+- Quit: Escape in the menu.
 
 ## Graphics and Assets
 
-The five levels currently implemented in World 1 use artwork drawn directly in code, so external image assets are not required for this milestone.
+All artwork is drawn directly in code. Sound effects and music are generated
+by `python3 tools/genaudio.py` (needs numpy) and embedded into the binary.
 
-Other world files and game systems remain in the project's fixed structure for future development.
+## Tests
+
+```sh
+go test ./...
+```
+
+The tests check that every one of the 60 levels can be built and jumped, and
+cover the ghost behaviours, bosses, power-ups, checkpoints and a no-input
+playthrough of every level.
 
 ## Feedback and Bug Reports
 
